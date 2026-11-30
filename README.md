@@ -4,6 +4,18 @@
 
 Originally created during a 2nd-year Data Engineering internship (*Foundations of Data Engineering*, June–July 2026) and rebuilt into a full Medallion lakehouse + ML + AI web platform.
 
+## Live Deployed Platform
+
+| Component | Host | Public URL |
+|---|---|---|
+| **Web Application (Next.js)** | Vercel | https://airwatch-woad.vercel.app/ |
+| **REST API & AI/ML Backend (FastAPI)** | Render | https://airwatch-api-b0m6.onrender.com/docs |
+| **Health Endpoint** | Render | https://airwatch-api-b0m6.onrender.com/health |
+| **Warehouse** | Supabase (PostgreSQL) | Connected (`bronze`, `silver`, `gold`, `ml`, `ops`, `app`) |
+| **Scheduled Pipelines & CI** | GitHub Actions | Hourly & Daily cron workflows + CI |
+
+*(Note: The Render Free backend sleeps after 15 minutes of inactivity; the first request after idle may take ~40–50 seconds to wake.)*
+
 ---
 
 ## System Architecture
@@ -164,6 +176,6 @@ npm --prefix frontend run build
 - Original 2nd-year internship context & reflection: [`docs/design_doc.md`](docs/design_doc.md), [`docs/reflection.md`](docs/reflection.md)
 
 ## Known Limitations
-- **Cloud hosting & live database runs** require your configured `.env` secrets (`DATABASE_URL`/`SUPABASE_DB_URL`, `OPENAQ_API_KEY`, optional `GEMINI_API_KEY`) and connected Vercel/Render accounts.
+- **Render free web service** spins down after 15 minutes of inactivity (~40–50s cold start on first request).
+- **LLM synthesis:** Without a `GEMINI_API_KEY` or `OPENAI_API_KEY` configured in Render / GitHub Secrets, the AI Assistant and Daily Briefings run in deterministic data-grounded mode (`deterministic_grounded`) using live database records and CPCB/WHO RAG references.
 - **NASA POWER** satellite solar radiation carries a 2–5 day processing lag; near-real-time hourly analytics rely on OpenAQ + Open-Meteo + Copernicus CAMS.
-- **Render free web service** spins down after 15 minutes of inactivity (~50s cold start on first request).

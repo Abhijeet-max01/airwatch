@@ -11,6 +11,15 @@ This guide covers deploying all four AirWatch components cleanly on realistic fr
 
 ---
 
+## Live Production Endpoints
+
+- **Frontend (Vercel):** https://airwatch-woad.vercel.app/
+- **Backend API (Render):** https://airwatch-api-b0m6.onrender.com
+- **API Docs (Swagger):** https://airwatch-api-b0m6.onrender.com/docs
+- **Health Check:** https://airwatch-api-b0m6.onrender.com/health
+
+---
+
 ## Step 1: Database Setup (Supabase or Neon)
 
 1. Copy your PostgreSQL connection string (`DATABASE_URL` or `SUPABASE_DB_URL`).

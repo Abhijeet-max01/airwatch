@@ -20,3 +20,7 @@ body {
   background: #08101c;
   font-family: inherit;
 }
+
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%);
+}
