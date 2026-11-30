@@ -1,9 +1,34 @@
+# Environment & secrets
 .env
+.env.local
+.env.*.local
+
+# Python
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Data & artifacts
 logs/
 *.log
-target/
-dbt_packages/
 stations_raw.json
+data_platform/artifacts/*.joblib
+!data_platform/artifacts/.gitkeep
+
+# dbt
+warehouse_dbt/target/
+warehouse_dbt/dbt_packages/
+warehouse_dbt/logs/
+airwatch_dbt/target/
+airwatch_dbt/dbt_packages/
+airwatch_dbt/logs/
+
+# Frontend (Next.js)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo

@@ -1,0 +1,42 @@
+name: 'airwatch_dbt'
+version: '2.0.0'
+profile: 'airwatch_dbt'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+vars:
+  max_frozen_share: 0.25
+  min_coverage: 0.40
+  min_hours_per_day: 16
+  naaqs_pm25_24h: 60.0
+  who_pm25_24h: 15.0
+  profile_days: 30
+  leaderboard_days: 30
+  max_data_age_hours: 6
+  eonet_impact_radius_km: 600
+
+seeds:
+  airwatch_dbt:
+    +schema: silver
+
+models:
+  airwatch_dbt:
+    silver:
+      +schema: silver
+      +materialized: view
+      int_station_quality:
+        +materialized: table
+      int_city_hourly_clean:
+        +materialized: table
+    gold:
+      +schema: gold
+      +materialized: table

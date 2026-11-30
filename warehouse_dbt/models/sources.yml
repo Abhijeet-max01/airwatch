@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: bronze
+    schema: bronze
+    description: Raw immutable/upsert-safe ingestion tables populated by Python connectors.
+    tables:
+      - name: raw_cities
+      - name: raw_stations
+      - name: raw_aq_measurements
+      - name: raw_weather_hourly
+      - name: raw_cams_aq_hourly
+      - name: raw_nasa_power_daily
+      - name: raw_env_events
+
+  - name: ml
+    schema: ml
+    description: ML anomaly flags, forecasts, and model outputs.
+    tables:
+      - name: anomaly_events

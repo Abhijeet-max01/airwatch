@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: mart_city_hourly
+    columns:
+      - name: city
+        data_tests: [not_null]
+      - name: ts_utc
+        data_tests: [not_null]
+
+  - name: mart_city_daily
+    columns:
+      - name: city
+        data_tests: [not_null]
+      - name: reading_date
+        data_tests: [not_null]
+      - name: aqi_category
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Good', 'Satisfactory', 'Moderate', 'Poor', 'Very Poor', 'Severe', 'Unknown']
+
+  - name: mart_city_leaderboard
+    columns:
+      - name: city
+        data_tests: [unique, not_null]
+      - name: pollution_rank
+        data_tests: [not_null]
+
+  - name: mart_station_reliability
+    columns:
+      - name: location_id
+        data_tests: [unique, not_null]

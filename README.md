@@ -1,239 +1,169 @@
-# AirWatch — India Air Quality Pipeline
+# AirWatch — Environmental & Air Quality Intelligence Platform
 
-> Automated data pipeline ingesting real PM2.5 readings from government sensor networks across 5 Indian cities — hourly, end-to-end, from raw API to analyzed dashboard.
+> End-to-end **Data Engineering**, **Machine Learning**, **Grounded AI**, and **Full-Stack Geospatial Platform** monitoring air quality, atmospheric dispersion, and environmental hazards across India.
 
-**Author:** Abhijeet Sirohi | B.Tech CSE-AIDE, 2nd Year  
-**Segment:** Foundations of Data Engineering | **Problem:** H1 — APIs to Warehouse  
-**Stack:** Python · PostgreSQL · dbt · Streamlit · Task Scheduler · GitHub Actions
+Originally created during a 2nd-year Data Engineering internship (*Foundations of Data Engineering*, June–July 2026) and rebuilt into a full Medallion lakehouse + ML + AI web platform.
 
 ---
 
 ## System Architecture
 
 ```mermaid
-flowchart TD
-    subgraph Sources["Data Sources"]
-        A1[OpenAQ API]
-        A2[OpenWeather API - Week 3]
+flowchart LR
+    subgraph Sources["External Data Sources"]
+        OAQ["OpenAQ v3<br/>(PM2.5, PM10, NO2, O3)"]
+        OM["Open-Meteo Weather & Elevation<br/>(Wind, Temp, RH, PBLH)"]
+        CAMS["Copernicus CAMS<br/>(Satellite/Model AQ + Dust)"]
+        NASA["NASA POWER & NASA EONET<br/>(Solar Irradiance + Fire/Dust GeoJSON)"]
     end
 
-    B1[Python Ingestion Script]
-
-    subgraph Warehouse["Warehouse — Postgres"]
-        C1[(raw_air_quality)]
-        C2[(raw_weather)]
+    subgraph Orchestration["Data Platform (Python + Prefect + GitHub Actions)"]
+        ING["Incremental & 90d Backfill Ingestion<br/>Pydantic Contracts · Retries · Watermarks"]
+        ANOM["Incremental Anomaly Engine<br/>Hampel + Stuck Sensor + Isolation Forest"]
+        ML["ML Forecasting & Risk<br/>Ridge · HistGB · LightGBM · KMeans"]
     end
 
-    subgraph Transform["dbt Transformation"]
-        D1[stg_air_quality]
-        D2[int_daily_city_pm25]
-        D3[mart_city_pollution_trends]
+    subgraph Warehouse["PostgreSQL Medallion Warehouse"]
+        BRZ["bronze.*<br/>raw_cities, raw_stations, raw_aq_measurements,<br/>raw_weather_hourly, raw_cams_aq_hourly,<br/>raw_nasa_power_daily, raw_env_events"]
+        SLV["silver.* (dbt)<br/>stg_* · int_station_quality · int_city_hourly_clean (NAQI)"]
+        GLD["gold.* (dbt)<br/>mart_city_hourly, mart_city_daily, leaderboard,<br/>diurnal_profile, weather_pollution, satellite_vs_ground,<br/>spatial_events_impact, station_reliability"]
+        OBS["ml.* · ops.* · app.*<br/>forecasts, model_runs, city_regimes,<br/>pipeline_runs, dq_checks, alerts, ai_reports"]
     end
 
-    subgraph Serve["Dashboard"]
-        E1[Streamlit - local]
-        E2[Streamlit Cloud - public]
+    subgraph Serving["Full-Stack Product"]
+        API["FastAPI Backend<br/>REST API + Grounded RAG + AST-Validated NL2SQL"]
+        UI["Next.js + TypeScript + Tailwind<br/>Leaflet Map · Recharts · AI Chat · Data Observatory"]
     end
 
-    A1 --> B1
-    A2 --> B1
-    B1 --> C1
-    B1 --> C2
-    C1 --> D1
-    C2 --> D1
-    D1 --> D2 --> D3
-    D3 --> E1
-    D3 --> E2
-
-    F[Scheduler: Task Scheduler / GitHub Actions] -.triggers every hour.-> B1
-
-    classDef src fill:#e3f2fd,stroke:#1565c0,stroke-width:2px
-    classDef ing fill:#fff3e0,stroke:#ef6c00,stroke-width:2px
-    classDef wh fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px
-    classDef tr fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px
-    classDef dash fill:#fce4ec,stroke:#ad1457,stroke-width:2px
-    classDef ops fill:#eceff1,stroke:#455a64,stroke-width:2px
-
-    class A1,A2 src
-    class B1 ing
-    class C1,C2 wh
-    class D1,D2,D3 tr
-    class E1,E2 dash
-    class F ops
+    OAQ & OM & CAMS & NASA --> ING --> BRZ
+    BRZ --> ANOM --> SLV --> GLD
+    GLD --> ML --> OBS
+    GLD & OBS --> API --> UI
 ```
 
 ---
 
-## What This Does
+## Core Capabilities
 
-India's air quality data is publicly available but practically inaccessible — scattered across hundreds of individual sensor stations, updated constantly, with no historical record unless someone builds one. AirWatch builds that record.
+### 1. Data Engineering & Medallion Warehouse (`data_platform/` & `warehouse_dbt/`)
+- **Multi-Source Ingestion:** OpenAQ v3 (`pm25`, `pm10`, `no2`, `o3`), Open-Meteo Weather & Planetary Boundary Layer Height (`boundary_layer_height`), Open-Meteo Elevation, Copernicus CAMS Air Quality & Dust, NASA POWER Solar Irradiance, NASA EONET Wildfires/Dust GeoJSON, plus optional OpenWeather cross-check.
+- **Incremental + 90-Day Backfill:** Primary-key upsert deduplication, `bronze.ingestion_watermarks`, and a 48-hour lookback window to catch late government station uploads.
+- **Data Contracts & Quality Gates:** Pydantic ingestion contracts (`AQMeasurementContract`, `WeatherHourlyContract`), dbt singular + schema tests, and runtime checks persisted to `ops.dq_checks`.
+- **Observability & Lineage:** Every CLI/Prefect job logs start/end, duration, ingested/rejected counts, and errors to `ops.pipeline_runs`.
 
-Every hour, a scheduled Python script queries OpenAQ's API for the latest PM2.5 reading from active government monitoring stations in Delhi, Mumbai, Bengaluru, Kolkata, and Chennai. Each reading is stored as a raw row in Postgres. dbt then rebuilds three transformation layers on top: a staging model that cleans column names and types, an intermediate model that computes daily averages and peaks per city, and a mart that flags likely sensor errors and presents clean, query-ready data to the dashboard.
+### 2. Machine Learning (`airwatch.ml`)
+- **Multi-Detector Sensor Anomaly Engine:** Combines per-station rolling MAD Hampel filter (`|z| > 6`), consecutive stuck-sensor detection (`>= 12h` identical values), physical bounds, and `IsolationForest` into `ml.anomaly_events` without truncating history.
+- **Walk-Forward PM2.5 Forecasting (24h & 48h):** Strictly causal feature engineering (lagged pollutants, rolling 6h/24h/7d stats, wind, PBLH, humidity, CAMS PM2.5, cyclic target hour) evaluated with chronological `TimeSeriesSplit` comparing **Persistence Baseline** vs. **Ridge**, **HistGradientBoosting**, and **LightGBM** (`ml.model_runs`). Forecasts include 80% empirical confidence intervals and top feature drivers (`ml.forecasts`).
+- **Risk Classification & Regimes:** 24h India NAAQS (`> 60 µg/m³`) exceedance classifier + `KMeans` city pollution regime clustering (`ml.city_regimes`) + automated alerting (`ops.alerts`).
 
-**By the numbers (as of Week 1):**
-- 5 cities tracked, 1 pollutant (PM2.5), hourly cadence
-- 3 dbt models, 5 passing data quality tests
-- 1 real sensor anomaly found and formally flagged (Mumbai station reporting 900+ µg/m³ — documented in ADR-003)
-- 20+ commits across 2 weeks of active development
+### 3. Grounded AI & NL-to-SQL (`airwatch.ai`)
+- **Environmental AI Assistant:** Supports Google Gemini (`GEMINI_API_KEY`) or OpenAI-compatible APIs (`OPENAI_API_KEY`) with a deterministic data-grounded fallback when no LLM key is set. Retrieves live `gold`/`ml`/`ops` database context plus TF-IDF RAG domain docs (`airwatch.ai.knowledge`), clearly separating observed facts from ML predictions.
+- **AST-Validated NL-to-SQL (`airwatch.ai.nl2sql`):** Parses SQL with `sqlglot` to enforce single-statement `SELECT` queries restricted to `gold`, `silver`, `ml`, and `ops` schemas, bounded `LIMIT`, and PostgreSQL `BEGIN READ ONLY` transactions with 5s statement timeouts.
+- **Automated AI Briefings:** Daily/city environmental reports stored in `app.ai_reports`.
 
-**Week 3 addition:** OpenWeather joins as a second source — same warehouse, same dbt project — enabling `mart_pollution_weather_correlation`, which answers: *does wind speed or humidity predict next-day PM2.5 spikes?*
+### 4. Backend (`backend/`) & Frontend (`frontend/`)
+- **FastAPI REST API:** Modular routers (`/api/v1/overview`, `/cities`, `/map`, `/ml`, `/pipeline`, `/ai`), rate limiting (`slowapi`), `X-Admin-Key` protection for trigger endpoints, and `/health` DB verification.
+- **Next.js 15 + TypeScript + Tailwind CSS UI:**
+  - Command Center Overview (`/`)
+  - Interactive Leaflet Geospatial Map (`/map`)
+  - City Environmental Dashboards (`/cities`, `/cities/[city]`)
+  - ML Benchmarks, Forecasts & Anomaly Timeline (`/ml`)
+  - Grounded AI Chat & NL-to-SQL Explorer (`/assistant`)
+  - Medallion Data Observatory (`/pipeline`)
+  - AI Briefings (`/reports`)
 
 ---
 
-## Demo
+## Repository Structure
 
-| | Link |
-|---|---|
-| Live dashboard |https://airwatch-india01.streamlit.app/|
-| Loom walkthrough | *(recording Week 4)* |
-
----
-
-## Project Structure
-
-```
+```text
 airwatch/
-├── airwatch_dbt/               # dbt project
-│   ├── models/
-│   │   ├── staging/            # stg_air_quality + sources.yml + schema.yml
-│   │   ├── intermediate/       # int_daily_city_pm25
-│   │   └── marts/              # mart_city_pollution_trends
-│   └── tests/                  # 2 custom data quality tests
-├── docs/
-│   ├── design_doc.md           # 1-page design doc
-│   └── adr/                    # Architecture Decision Records
-├── dashboard.py                # Streamlit dashboard
-├── fetch_air_quality.py        # Ingestion script (OpenAQ)
-├── find_stations.py            # Station discovery utility
-├── .env                        # API keys — gitignored, never committed
-├── .gitignore
-└── README.md
+├── .github/workflows/        # CI (pytest, ruff, dbt parse, next build) + hourly & daily crons
+├── backend/                  # FastAPI application + Dockerfile
+├── data_platform/            # Installable Python package (ingestion, quality, ML, AI, Prefect)
+│   ├── config/sources.yaml   # Cities, thresholds, and ingestion settings
+│   ├── src/airwatch/         # Core modules & `airwatch` CLI
+│   └── tests/                # pytest unit & API test suite
+├── warehouse_dbt/            # dbt Medallion project (seeds, CPCB NAQI macros, silver & gold models, tests)
+├── frontend/                 # Next.js 15 + TypeScript + Tailwind + Leaflet + Recharts + Dockerfile
+├── docs/                     # Architecture ADRs (ADR-001 to ADR-005), internship notes, deployment guide
+├── docker-compose.yml        # Local PostgreSQL 16 + FastAPI + Next.js stack
+├── render.yaml               # Render Web Service deployment blueprint
+└── .env.example              # Environment variable template
 ```
 
 ---
 
-## Tech Stack
+## Quickstart (Local or Docker)
 
-| Component | Choice | Reasoning |
-|---|---|---|
-| Primary source | OpenAQ API | Real government sensor data — not synthetic, not estimated |
-| Second source (Week 3) | OpenWeather API | Weather drives pollution; enables correlation analysis |
-| Ingestion | Python + `requests` | Standard, readable, directly teachable |
-| Scheduling (local) | Windows Task Scheduler | Hourly runs while laptop is active |
-| Scheduling (deployed) | GitHub Actions (cron) | Free for public repos, runs independent of laptop state |
-| Warehouse (local) | PostgreSQL 18 (native) | Full SQL, plugs directly into dbt, transferable skill |
-| Warehouse (deployed) | Supabase free tier | Permanently free Postgres, no trial clock, no card |
-| Transformation | dbt-core + dbt-postgres | Industry standard for staging → marts pattern |
-| Dashboard (local) | Streamlit | Python-native, fast iteration, clean output |
-| Dashboard (deployed) | Streamlit Community Cloud | Free permanent hosting for public apps |
+### Option A: Docker Compose (Recommended)
+```bash
+cp .env.example .env
+# Edit .env and add OPENAQ_API_KEY (and optional GEMINI_API_KEY)
+docker compose up --build -d
+```
 
-*Docker Desktop has a virtualization conflict on this machine (WSL2/Hyper-V). Postgres and scheduling run natively. Docker Compose containerization is tracked in ADR-001 and planned before Milestone 1.*
+Initialize the warehouse and run the first full backfill inside the Python environment or backend container:
+```bash
+docker compose exec backend airwatch init-db
+docker compose exec backend airwatch sync-stations
+docker compose exec backend airwatch ingest-aq --backfill-days 90
+docker compose exec backend airwatch ingest-weather --backfill-days 90
+docker compose exec backend airwatch ingest-events
+docker compose exec backend airwatch detect-anomalies
+docker compose exec backend airwatch dbt build
+docker compose exec backend airwatch train-ml
+docker compose exec backend airwatch predict-ml
+docker compose exec backend airwatch dq-checks
+docker compose exec backend airwatch briefing
+```
+Then open:
+- Frontend: `http://localhost:3000`
+- FastAPI Docs: `http://localhost:8000/docs`
+
+### Option B: Local Development (Python 3.12 + Node 22)
+```bash
+uv venv .venv --python 3.12
+uv pip install --python .venv/Scripts/python.exe -e "./data_platform[dev]" fastapi "uvicorn[standard]" slowapi
+
+# Configure .env with DATABASE_URL (Supabase/Neon/local Postgres) and OPENAQ_API_KEY
+cp .env.example .env
+
+# Run FastAPI backend
+cd backend && ../.venv/Scripts/uvicorn.exe app.main:app --reload --port 8000
+
+# Run Next.js frontend
+cd frontend && npm install && npm run dev
+```
 
 ---
 
-## Quickstart
-
-**Prerequisites:** Python 3.11+, PostgreSQL 18 running on port 5432, Git
+## Testing & Verification
 
 ```bash
-git clone https://github.com/Abhijeet-max01/airwatch.git
-cd airwatch
-pip install -r requirements.txt
-```
+# Python unit, ML leakage, NL-to-SQL security & FastAPI tests
+.venv/Scripts/pytest.exe data_platform/tests -v
 
-Create a `.env` file in the root — gitignored, never committed:
-```
-OPENAQ_API_KEY=your_openaq_api_key_here
-```
+# Python linting
+.venv/Scripts/ruff.exe check --config data_platform/pyproject.toml data_platform backend
 
-```bash
-# Ingest latest PM2.5 readings for all 5 cities
-python fetch_air_quality.py
+# dbt project parsing & SQL validation
+.venv/Scripts/dbt.exe parse --project-dir warehouse_dbt --profiles-dir warehouse_dbt
 
-# Build dbt transformation models
-cd airwatch_dbt
-dbt run
-
-# Run all 5 data quality tests
-dbt test
-
-# Launch dashboard locally
-cd ..
-streamlit run dashboard.py
-# Opens at http://localhost:8501
+# Frontend lint & production build
+npm --prefix frontend run lint
+npm --prefix frontend run build
 ```
 
 ---
 
-## Data Sources
+## Cloud Deployment & Architecture Decisions
 
-| Source | Endpoint | Field | Cities | Cadence |
-|---|---|---|---|---|
-| OpenAQ | `/v3/locations/{id}/latest` | PM2.5 µg/m³ | Delhi, Mumbai, Bengaluru, Kolkata, Chennai | Hourly |
-| OpenWeather | `/data/2.5/weather` | Temp, humidity, wind | Same 5 cities | Hourly (Week 3) |
-
-**Station selection methodology:** queried the OpenAQ API for active PM2.5 sensors (parameter ID 2) within 25km of each city centre, filtered by `datetimeLast` to confirm recent activity. Several stations were ruled out for stale data (some last reported in 2018-2022). Final station IDs were verified by calling `/latest` and confirming a current reading before committing.
-
----
-
-## Data Quality
-
-AirWatch found a real anomaly during development: Mumbai's Sion station (ID 6967) has multiple PM2.5 sensors — one active, one that stopped reporting in 2022. The initial ingestion script grabbed the dead sensor by picking the first match. Fixed by selecting the sensor with the most recent `datetime.utc` among all PM2.5 sensors at the station.
-
-A second anomaly: the active Sion sensor consistently reports 900+ µg/m³ — physically implausible for PM2.5 (WHO safe limit is 5 µg/m³ annual average; even Delhi's worst winter days rarely exceed 400). The mart layer flags these rows with `likely_sensor_error = true`. Raw data is preserved; flagged rows are excluded from dashboard averages.
-
-Custom dbt tests:
-- `test_no_negative_pm25.sql` — PM2.5 cannot be negative
-- `test_flag_consistency.sql` — verifies flagging logic is internally consistent
-
-All 5 tests passing.
-
----
-
-## ADRs
-
-Decision records in [`/docs/adr/`](docs/adr/):
-
-- [ADR-001](docs/adr/ADR-001-postgres.md) — PostgreSQL as the warehouse
-- [ADR-002](docs/adr/ADR-002-data-sources.md) — OpenAQ + OpenWeather as sources
-- [ADR-003](docs/adr/ADR-003-data-quality.md) — Sensor anomaly handling strategy
-
----
-
-## Mini-Extension (Week 3)
-
-Adding OpenWeather as a second source — same Postgres warehouse, same dbt project, one new ingestion connector. This is not just a second API call: it enables `mart_pollution_weather_correlation`, which answers whether wind speed or humidity predicts next-day PM2.5 spikes. The extension is the analytical payoff the pipeline was designed for from the start.
-
----
+- Deployment walkthrough (Supabase/Neon + Render + Vercel + GitHub Actions): [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- Architecture Decision Records: [`docs/adr/`](docs/adr/) (`ADR-001` through `ADR-005`)
+- Original 2nd-year internship context & reflection: [`docs/design_doc.md`](docs/design_doc.md), [`docs/reflection.md`](docs/reflection.md)
 
 ## Known Limitations
-
-- **Docker:** virtualization conflict on this machine. Native Postgres substituted for local development. Containerization planned before Milestone 1 (19 July). Tracked in ADR-001.
-- **Task Scheduler:** only triggers while laptop is on and user is logged in. GitHub Actions handles this for the deployed version.
-- **Mumbai sensor:** Sion station reports anomalous values. Flagged in mart layer, excluded from averages. Full analysis in ADR-003.
-- **Station coverage:** Kolkata's chosen station updates less frequently than the others.
-
----
-
-## What I Learned This Week
-
-- Real APIs are not clean. Mumbai's station has multiple PM2.5 sensors — an active one and a dead 2022 one. The ingestion script originally grabbed the dead one by taking the first match. Fixed by collecting all PM2.5 sensors and selecting the one with the most recent timestamp.
-- `dbt run` and `dbt test` are separate operations by design. Run builds views; test checks them. Understanding this made the whole transformation layer click.
-- Postgres running natively and dbt pointing at it are independent things. dbt is a build system for SQL — it does not care how the database is running underneath.
-- Consistent commits matter more than large ones. Thirty commits over two weeks tell a story that one big commit at the end cannot.
-- Windows PATH issues are a real, recurring pattern — every major tool (Python, Git, Postgres, dbt) needed the same fix: add its `bin` or `Scripts` folder to the system PATH variable.
-
----
-
-## 3rd Year Roadmap
-
-See [`docs/roadmap_3rd_year.md`](docs/roadmap_3rd_year.md) *(Week 4)*
-
-Next steps: next-day PM2.5 forecasting model on the existing warehouse, OpenAQ WebSocket streaming to replace polling, data contracts per source, persistent public deployment. The 3rd year internship equivalent is B1 — Unified Commerce Lakehouse: same multi-source batch + streaming pattern, larger scale.
-
----
-
-## License and Acknowledgements
-
-Data from [OpenAQ](https://openaq.org) (US Public Domain) and OpenWeather (free tier).  
-Built during 2nd Year Internship — Foundations of Data Engineering, B.Tech CSE-AIDE, June–July 2026.
+- **Cloud hosting & live database runs** require your configured `.env` secrets (`DATABASE_URL`/`SUPABASE_DB_URL`, `OPENAQ_API_KEY`, optional `GEMINI_API_KEY`) and connected Vercel/Render accounts.
+- **NASA POWER** satellite solar radiation carries a 2–5 day processing lag; near-real-time hourly analytics rely on OpenAQ + Open-Meteo + Copernicus CAMS.
+- **Render free web service** spins down after 15 minutes of inactivity (~50s cold start on first request).

@@ -1,9 +1,0 @@
-requests
-python-dotenv
-psycopg2-binary
-pandas
-streamlit
-dbt-core
-dbt-postgres
-plotly
-scikit-learn

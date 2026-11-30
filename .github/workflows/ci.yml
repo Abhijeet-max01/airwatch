@@ -1,0 +1,41 @@
+name: CI Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-dbt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install data_platform and backend dependencies
+        run: |
+          pip install -e "./data_platform[dev]" fastapi "uvicorn[standard]" slowapi
+      - name: Lint Python
+        run: ruff check --config data_platform/pyproject.toml data_platform backend
+      - name: Run pytest suite
+        run: pytest data_platform/tests -v
+      - name: Parse dbt Medallion project
+        run: dbt parse --project-dir warehouse_dbt --profiles-dir warehouse_dbt
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
