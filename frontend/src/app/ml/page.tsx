@@ -16,7 +16,7 @@ import {
 import { AqiBadge } from "@/components/AqiBadge";
 import { EmptyPanel, ErrorPanel, LoadingPanel } from "@/components/StateViews";
 import { apiFetch } from "@/lib/api";
-import { formatUtcDate } from "@/lib/aqi";
+import { fmtNum, formatUtcDate } from "@/lib/aqi";
 
 interface ForecastRow {
   city: string;
@@ -382,8 +382,8 @@ export default function MLInsightsPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {data.model_runs
-                      .filter((m) => m.task_type === "regression")
-                      .slice(0, 12)
+                      .filter((m) => m.task_type === "forecast" || m.task_type === "regression")
+                      .slice(0, 15)
                       .map((m) => (
                         <tr key={m.model_run_id}>
                           <td className="py-2 pr-3 font-medium text-slate-900">
@@ -392,13 +392,13 @@ export default function MLInsightsPage() {
                           </td>
                           <td className="py-2 pr-3 text-slate-700">
                             {showTech
-                              ? `${m.mae?.toFixed(1) ?? "—"} / ${m.rmse?.toFixed(1) ?? "—"}`
-                              : `±${m.mae?.toFixed(1) ?? "—"} µg/m³`}
+                              ? `${fmtNum(m.mae, 1)} / ${fmtNum(m.rmse, 1)}`
+                              : `±${fmtNum(m.mae, 1)} µg/m³`}
                           </td>
                           <td className="py-2 pr-3 text-slate-500">
                             {showTech
-                              ? m.baseline_rmse?.toFixed(1) ?? "—"
-                              : `±${m.baseline_mae?.toFixed(1) ?? "—"} µg/m³`}
+                              ? fmtNum(m.baseline_rmse, 1)
+                              : `±${fmtNum(m.baseline_mae, 1)} µg/m³`}
                           </td>
                           <td className="py-2">
                             {m.is_champion ? (

@@ -19,7 +19,56 @@ router = APIRouter(prefix="/api/v1/pipeline", tags=["pipeline-observability"])
 @router.get("/status")
 def get_pipeline_status() -> dict[str, Any]:
     """Return Medallion table counts, freshness, source registry, recent runs, and DQ checks."""
-    sources = fetch_all("SELECT * FROM ops.source_registry ORDER BY source_id")
+    raw_sources = fetch_all("SELECT * FROM ops.source_registry ORDER BY source_id")
+    source_sync = fetch_one(
+        """
+        SELECT
+            (SELECT MAX(ingested_at) FROM bronze.raw_aq_measurements) AS openaq_ts,
+            (SELECT MAX(ingested_at) FROM bronze.raw_weather_hourly WHERE source = 'open_meteo') AS open_meteo_ts,
+            (SELECT MAX(ingested_at) FROM bronze.raw_cams_aq_hourly) AS cams_ts,
+            (SELECT MAX(ingested_at) FROM bronze.raw_nasa_power_daily) AS nasa_power_ts,
+            (SELECT MAX(ingested_at) FROM bronze.raw_env_events) AS nasa_eonet_ts,
+            (SELECT MAX(ingested_at) FROM bronze.raw_weather_hourly WHERE source = 'openweather') AS openweather_ts
+        """
+    ) or {}
+    latest_jobs = fetch_all(
+        """
+        SELECT DISTINCT ON (job_name) job_name, status, finished_at
+        FROM ops.pipeline_runs
+        ORDER BY job_name, started_at DESC
+        """
+    )
+    job_status_map = {r["job_name"]: r for r in latest_jobs}
+
+    sync_key_by_source = {
+        "openaq_v3": ("openaq_ts", "ingest_aq"),
+        "open_meteo_weather": ("open_meteo_ts", "ingest_weather_satellite"),
+        "open_meteo_cams": ("cams_ts", "ingest_weather_satellite"),
+        "nasa_power": ("nasa_power_ts", "ingest_weather_satellite"),
+        "nasa_eonet": ("nasa_eonet_ts", "ingest_env_events"),
+        "openweather_current": ("openweather_ts", "ingest_weather_satellite"),
+    }
+    sources = []
+    for src in raw_sources:
+        sid = src["source_id"]
+        ts_key, job_key = sync_key_by_source.get(sid, ("", ""))
+        last_ts = source_sync.get(ts_key)
+        job_info = job_status_map.get(job_key)
+        if job_info and job_info.get("status") == "failed":
+            last_status = "failed"
+        elif last_ts is not None:
+            last_status = "success"
+        else:
+            last_status = "pending"
+        sources.append(
+            {
+                **src,
+                "source_name": src.get("display_name") or sid,
+                "last_status": last_status,
+                "last_success_at": last_ts,
+                "notes": src.get("reliability_notes"),
+            }
+        )
     runs = fetch_all(
         """
         SELECT run_id, job_name, source_name, started_at, finished_at,

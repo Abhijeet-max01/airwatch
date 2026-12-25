@@ -1,6 +1,7 @@
 """Database connection management, SQL helpers, and read-only execution guards."""
 
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any, Iterator
 
 import psycopg
@@ -49,12 +50,17 @@ def get_conn() -> Iterator[psycopg.Connection]:
             raise
 
 
+def _normalize_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Convert PostgreSQL Decimal values into JSON-native floats for numeric consistency."""
+    return {k: (float(v) if isinstance(v, Decimal) else v) for k, v in row.items()}
+
+
 def fetch_all(sql: str, params: tuple[Any, ...] | dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Execute a SELECT query and return rows as dictionaries."""
     with get_conn() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(sql, params)
-            return list(cur.fetchall())
+            return [_normalize_row(r) for r in cur.fetchall()]
 
 
 def fetch_one(sql: str, params: tuple[Any, ...] | dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -62,7 +68,8 @@ def fetch_one(sql: str, params: tuple[Any, ...] | dict[str, Any] | None = None) 
     with get_conn() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(sql, params)
-            return cur.fetchone()
+            row = cur.fetchone()
+            return _normalize_row(row) if row is not None else None
 
 
 def execute_readonly_query(
@@ -78,6 +85,6 @@ def execute_readonly_query(
                 cur.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
                 cur.execute(sql)
                 rows = cur.fetchmany(max_rows)
-                return list(rows)
+                return [_normalize_row(r) for r in rows]
             finally:
                 conn.rollback()

@@ -26,7 +26,7 @@ import {
 import { AqiBadge } from "@/components/AqiBadge";
 import { EmptyPanel, ErrorPanel, LoadingPanel } from "@/components/StateViews";
 import { apiFetch } from "@/lib/api";
-import { formatUtcDate } from "@/lib/aqi";
+import { fmtNum, formatUtcDate } from "@/lib/aqi";
 
 interface ActivityWindow {
   ts_ist: string;
@@ -247,29 +247,30 @@ export default function PlannerPage() {
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">Fine particles (PM2.5)</p>
                       <p className="mt-0.5 text-lg font-bold text-slate-900">
-                        {data.current_conditions.pm25?.toFixed(1) ?? "—"} µg/m³
+                        {fmtNum(data.current_conditions.pm25, 1)} µg/m³
                       </p>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">Feels-like temperature</p>
                       <p className="mt-0.5 text-lg font-bold text-slate-900">
-                        {(
+                        {fmtNum(
                           data.current_conditions.apparent_temperature_c ??
-                          data.current_conditions.temperature_c
-                        )?.toFixed(1) ?? "—"}
+                            data.current_conditions.temperature_c,
+                          1
+                        )}
                         °C
                       </p>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">Wind speed</p>
                       <p className="mt-0.5 text-base font-semibold text-slate-900">
-                        {data.current_conditions.wind_speed_ms?.toFixed(1) ?? "—"} m/s
+                        {fmtNum(data.current_conditions.wind_speed_ms, 1)} m/s
                       </p>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3">
                       <p className="text-xs text-slate-500">UV index</p>
                       <p className="mt-0.5 text-base font-semibold text-slate-900">
-                        {data.current_conditions.uv_index?.toFixed(1) ?? "—"}
+                        {fmtNum(data.current_conditions.uv_index, 1)}
                       </p>
                     </div>
                   </div>
@@ -329,15 +330,15 @@ export default function PlannerPage() {
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <Thermometer className="h-3.5 w-3.5 text-amber-700" />
-                          {w.feels_like_c?.toFixed(1) ?? w.temperature_c?.toFixed(1) ?? "—"}°C
+                          {fmtNum(w.feels_like_c ?? w.temperature_c, 1)}°C
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <CloudRain className="h-3.5 w-3.5 text-sky-700" />
-                          Rain {w.rain_prob_pct?.toFixed(0) ?? 0}%
+                          Rain {fmtNum(w.rain_prob_pct, 0, "0")}%
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <Sun className="h-3.5 w-3.5 text-amber-600" />
-                          UV {w.uv_index?.toFixed(1) ?? "—"}
+                          UV {fmtNum(w.uv_index, 1)}
                         </span>
                       </div>
 
@@ -467,7 +468,7 @@ export default function PlannerPage() {
                     <span className="font-medium text-slate-800">{c.city}</span>
                     <div className="flex items-center gap-3">
                       <span className="text-xs text-slate-500">
-                        {c.avg_pm25?.toFixed(1) ?? "—"} µg/m³
+                        {fmtNum(c.avg_pm25, 1)} µg/m³
                       </span>
                       <AqiBadge category={c.dominant_aqi_category} />
                     </div>

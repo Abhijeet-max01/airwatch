@@ -57,6 +57,17 @@ export function getAqiStyle(category?: string | null): {
   }
 }
 
+export function fmtNum(
+  val: number | string | null | undefined,
+  digits = 1,
+  fallback = "—"
+): string {
+  if (val === null || val === undefined || val === "") return fallback;
+  const n = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return n.toFixed(digits);
+}
+
 export function formatUtcDate(ts?: string | null): string {
   if (!ts) return "—";
   const d = new Date(ts);
