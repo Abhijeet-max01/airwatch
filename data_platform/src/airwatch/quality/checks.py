@@ -42,8 +42,9 @@ def run_quality_checks() -> list[dict[str, Any]]:
                 "bronze.raw_weather_hourly",
                 "weather_freshness_sla",
                 """
-                SELECT EXTRACT(EPOCH FROM (NOW() - MAX(ingested_at))) / 3600.0 AS age_hours
+                SELECT EXTRACT(EPOCH FROM (NOW() - MAX(ts_utc))) / 3600.0 AS age_hours
                 FROM bronze.raw_weather_hourly
+                WHERE is_forecast = FALSE
                 """,
                 lambda row: (
                     "pass"
@@ -52,7 +53,7 @@ def run_quality_checks() -> list[dict[str, Any]]:
                 ),
                 lambda row: f"{row['age_hours']:.1f}h" if row and row["age_hours"] is not None else "empty",
                 f"<= {freshness_sla_h}h",
-                "Hours since latest weather batch ingested.",
+                "Hours since latest observed hourly meteorology record in Bronze.",
             ),
             (
                 "bronze",

@@ -34,8 +34,8 @@ def run_nl2sql(request: Request, body: NL2SQLRequest) -> dict[str, Any]:
 @router.post("/reports/generate")
 @limiter.limit("10/minute")
 def create_briefing(request: Request, body: BriefingRequest) -> dict[str, Any]:
-    """Generate and persist a grounded daily environmental intelligence briefing."""
-    return generate_daily_briefing(city=body.city)
+    """Generate and persist a grounded daily or weekly environmental intelligence briefing."""
+    return generate_daily_briefing(city=body.city, period=body.period)
 
 
 @router.get("/reports")
@@ -43,7 +43,7 @@ def list_reports() -> dict[str, Any]:
     """List previously generated AI briefings from `app.ai_reports`."""
     rows = fetch_all(
         """
-        SELECT report_id, report_type, city, title, summary_markdown, provider, created_at
+        SELECT report_id, report_type, city, title, summary_markdown, metrics_snapshot, provider, created_at
         FROM app.ai_reports
         ORDER BY created_at DESC
         LIMIT 20

@@ -18,7 +18,7 @@ logger = setup_logging("airwatch.pipelines.ingest_weather")
 
 
 def ingest_weather_and_satellite(backfill_days_override: int | None = None) -> dict[str, int]:
-    """Ingest Open-Meteo Weather + CAMS AQ + NASA POWER (+ optional OpenWeather) per city."""
+    """Ingest Open-Meteo Weather (incl. 7d forecast) + CAMS AQ + NASA POWER (+ optional OpenWeather)."""
     cfg = get_pipeline_config()
     settings = get_settings()
     backfill_days = backfill_days_override or int(cfg["ingest"]["backfill_days"])
@@ -45,11 +45,10 @@ def ingest_weather_and_satellite(backfill_days_override: int | None = None) -> d
                 for c in cities:
                     city, lat, lon = str(c["city"]), float(c["lat"]), float(c["lon"])
 
-                    # Determine incremental vs backfill window per city
                     with get_conn() as conn:
                         with conn.cursor() as cur:
                             cur.execute(
-                                "SELECT COUNT(*) FROM bronze.raw_weather_hourly WHERE city = %s AND source = 'open_meteo'",
+                                "SELECT COUNT(*) FROM bronze.raw_weather_hourly WHERE city = %s AND source = 'open_meteo' AND apparent_temperature_c IS NOT NULL",
                                 (city,),
                             )
                             has_weather = cur.fetchone()[0] > 0
@@ -67,22 +66,31 @@ def ingest_weather_and_satellite(backfill_days_override: int | None = None) -> d
                     w_past_days = 3 if has_weather else min(backfill_days, 90)
                     c_past_days = 3 if has_cams else min(backfill_days, 90)
 
-                    # 1. Open-Meteo Hourly Meteorology + Boundary Layer Height
-                    w_raw = om.fetch_weather_hourly(lat=lat, lon=lon, past_days=w_past_days, forecast_days=3)
+                    # 1. Open-Meteo Hourly Meteorology + 7-day Forecast + PBLH
+                    w_raw = om.fetch_weather_hourly(
+                        lat=lat, lon=lon, past_days=w_past_days, forecast_days=7
+                    )
                     w_rows: list[tuple[Any, ...]] = []
                     for r in w_raw:
                         try:
+                            ts_dt = datetime.fromisoformat(r["ts_utc"])
                             contract = WeatherHourlyContract(
                                 city=city,
-                                ts_utc=datetime.fromisoformat(r["ts_utc"]),
+                                ts_utc=ts_dt,
                                 source="open_meteo",
+                                is_forecast=ts_dt > now_utc,
                                 temperature_c=r["temperature_c"],
+                                apparent_temperature_c=r["apparent_temperature_c"],
                                 humidity_pct=r["humidity_pct"],
+                                precipitation_prob_pct=r["precipitation_prob_pct"],
                                 wind_speed_ms=r["wind_speed_ms"],
                                 wind_direction_deg=r["wind_direction_deg"],
                                 pressure_msl_hpa=r["pressure_msl_hpa"],
                                 precipitation_mm=r["precipitation_mm"],
+                                cloud_cover_pct=r["cloud_cover_pct"],
+                                visibility_m=r["visibility_m"],
                                 boundary_layer_height_m=r["boundary_layer_height_m"],
+                                uv_index=r["uv_index"],
                                 weather_code=r["weather_code"],
                             )
                             w_rows.append(
@@ -90,13 +98,19 @@ def ingest_weather_and_satellite(backfill_days_override: int | None = None) -> d
                                     contract.city,
                                     contract.ts_utc,
                                     contract.source,
+                                    contract.is_forecast,
                                     contract.temperature_c,
+                                    contract.apparent_temperature_c,
                                     contract.humidity_pct,
+                                    contract.precipitation_prob_pct,
                                     contract.wind_speed_ms,
                                     contract.wind_direction_deg,
                                     contract.pressure_msl_hpa,
                                     contract.precipitation_mm,
+                                    contract.cloud_cover_pct,
+                                    contract.visibility_m,
                                     contract.boundary_layer_height_m,
+                                    contract.uv_index,
                                     contract.weather_code,
                                 )
                             )
@@ -112,19 +126,27 @@ def ingest_weather_and_satellite(backfill_days_override: int | None = None) -> d
                                     city,
                                     ow_obs["ts_utc"],
                                     "openweather",
+                                    False,
                                     ow_obs["temperature_c"],
+                                    None,
                                     ow_obs["humidity_pct"],
+                                    None,
                                     ow_obs["wind_speed_ms"],
                                     ow_obs["wind_direction_deg"],
                                     ow_obs["pressure_msl_hpa"],
                                     ow_obs["precipitation_mm"],
                                     None,
+                                    None,
+                                    None,
+                                    None,
                                     ow_obs["weather_code"],
                                 )
                             )
 
-                    # 3. Copernicus CAMS Air Quality (past + 3d forecast)
-                    cams_raw = om.fetch_cams_air_quality(lat=lat, lon=lon, past_days=c_past_days, forecast_days=3)
+                    # 3. Copernicus CAMS Air Quality (past + 5d forecast)
+                    cams_raw = om.fetch_cams_air_quality(
+                        lat=lat, lon=lon, past_days=c_past_days, forecast_days=5
+                    )
                     cams_rows: list[tuple[Any, ...]] = []
                     for r in cams_raw:
                         ts = datetime.fromisoformat(r["ts_utc"])
@@ -175,18 +197,26 @@ def ingest_weather_and_satellite(backfill_days_override: int | None = None) -> d
                                 cur.executemany(
                                     """
                                     INSERT INTO bronze.raw_weather_hourly (
-                                        city, ts_utc, source, temperature_c, humidity_pct,
+                                        city, ts_utc, source, is_forecast, temperature_c,
+                                        apparent_temperature_c, humidity_pct, precipitation_prob_pct,
                                         wind_speed_ms, wind_direction_deg, pressure_msl_hpa,
-                                        precipitation_mm, boundary_layer_height_m, weather_code
-                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                        precipitation_mm, cloud_cover_pct, visibility_m,
+                                        boundary_layer_height_m, uv_index, weather_code
+                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                                     ON CONFLICT (city, ts_utc, source) DO UPDATE SET
+                                        is_forecast = EXCLUDED.is_forecast,
                                         temperature_c = EXCLUDED.temperature_c,
+                                        apparent_temperature_c = EXCLUDED.apparent_temperature_c,
                                         humidity_pct = EXCLUDED.humidity_pct,
+                                        precipitation_prob_pct = EXCLUDED.precipitation_prob_pct,
                                         wind_speed_ms = EXCLUDED.wind_speed_ms,
                                         wind_direction_deg = EXCLUDED.wind_direction_deg,
                                         pressure_msl_hpa = EXCLUDED.pressure_msl_hpa,
                                         precipitation_mm = EXCLUDED.precipitation_mm,
+                                        cloud_cover_pct = EXCLUDED.cloud_cover_pct,
+                                        visibility_m = EXCLUDED.visibility_m,
                                         boundary_layer_height_m = EXCLUDED.boundary_layer_height_m,
+                                        uv_index = EXCLUDED.uv_index,
                                         weather_code = EXCLUDED.weather_code,
                                         ingested_at = NOW()
                                     """,

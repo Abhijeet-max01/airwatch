@@ -34,7 +34,7 @@ quality:
   freshness_sla_hours: 6
 
 ml:
-  forecast_horizons_hours: [24, 48]
+  forecast_horizons_hours: [1, 6, 24, 48, 72]
   min_training_days: 14
   validation_folds: 3
   naaqs_pm25_24h_threshold: 60.0

@@ -13,7 +13,15 @@ export interface MapCityPoint {
   pm25: number | null;
   aqi_value: number | null;
   aqi_category: string | null;
+  is_official_naqi?: boolean | null;
+  temperature_c?: number | null;
+  apparent_temperature_c?: number | null;
+  humidity_pct?: number | null;
   wind_speed_ms: number | null;
+  wind_direction_deg?: number | null;
+  precipitation_mm?: number | null;
+  cloud_cover_pct?: number | null;
+  visibility_m?: number | null;
   boundary_layer_height_m: number | null;
   cams_pm25: number | null;
 }
@@ -28,6 +36,8 @@ export interface MapStationPoint {
   is_usable: boolean | null;
   reliability_score: number | null;
   quality_note: string | null;
+  latest_pm25?: number | null;
+  latest_reading_utc?: string | null;
 }
 
 export interface MapEventPoint {
@@ -41,20 +51,36 @@ export interface MapEventPoint {
   next_day_pm25_delta: number | null;
 }
 
+export interface MapSensitivePoint {
+  location_key: string;
+  name: string;
+  category: string;
+  city: string;
+  lat: number;
+  lon: number;
+  notes?: string | null;
+}
+
 export function LeafletMap({
   cities,
   stations,
   events,
+  places,
+  cityMode,
   showCities,
   showStations,
   showEvents,
+  showPlaces,
 }: {
   cities: MapCityPoint[];
   stations: MapStationPoint[];
   events: MapEventPoint[];
+  places: MapSensitivePoint[];
+  cityMode: "aqi" | "weather";
   showCities: boolean;
   showStations: boolean;
   showEvents: boolean;
+  showPlaces: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -90,21 +116,31 @@ export function LeafletMap({
 
     if (showCities) {
       for (const c of cities) {
-        const style = getAqiStyle(c.aqi_category);
+        let color = getAqiStyle(c.aqi_category).hex;
+        if (cityMode === "weather") {
+          const t = c.temperature_c ?? 24;
+          color = t >= 34 ? "#c2410c" : t >= 25 ? "#d97706" : t >= 15 ? "#0284c7" : "#4f46e5";
+        }
+        const visKm =
+          c.visibility_m !== null && c.visibility_m !== undefined
+            ? `${(c.visibility_m / 1000).toFixed(1)} km`
+            : "—";
         L.circleMarker([c.lat, c.lon], {
-          radius: 12,
-          color: style.hex,
-          fillColor: style.hex,
-          fillOpacity: 0.45,
-          weight: 2,
+          radius: 13,
+          color,
+          fillColor: color,
+          fillOpacity: 0.42,
+          weight: 2.5,
         })
           .bindPopup(
-            `<div style="font-family:sans-serif;min-width:180px;">
-              <strong>${c.city}</strong> (${c.state})<br/>
-              PM2.5: <b>${c.pm25 ?? "—"} µg/m³</b><br/>
-              NAQI: <b>${c.aqi_value ?? "—"}</b> (${c.aqi_category ?? "N/A"})<br/>
-              Wind: ${c.wind_speed_ms ?? "—"} m/s | PBLH: ${c.boundary_layer_height_m ?? "—"} m<br/>
-              CAMS Satellite PM2.5: ${c.cams_pm25 ?? "—"} µg/m³
+            `<div style="font-family:sans-serif;min-width:210px;line-height:1.45;">
+              <strong style="font-size:13px;">${c.city}</strong> (${c.state})<br/>
+              Fine particles (PM2.5): <b>${c.pm25 ?? "—"} µg/m³</b><br/>
+              ${c.is_official_naqi ? "CPCB NAQI" : "Est. AQI"}: <b>${c.aqi_value ?? "—"}</b> (${c.aqi_category ?? "N/A"})<br/>
+              Temp: <b>${c.temperature_c ?? "—"}°C</b> (Feels like ${c.apparent_temperature_c ?? "—"}°C)<br/>
+              Wind: ${c.wind_speed_ms ?? "—"} m/s · Rain: ${c.precipitation_mm ?? 0} mm · Vis: ${visKm}<br/>
+              Mixing height: ${c.boundary_layer_height_m ?? "—"} m · Satellite CAMS: ${c.cams_pm25 ?? "—"} µg/m³<br/>
+              <a href="/cities/${encodeURIComponent(c.city)}" style="color:#0f766e;font-weight:600;">Open City Profile →</a>
             </div>`
           )
           .addTo(group);
@@ -114,20 +150,21 @@ export function LeafletMap({
     if (showStations) {
       for (const s of stations) {
         const usable = s.is_usable !== false;
-        const color = usable ? "#38bdf8" : "#f43f5e";
+        const color = usable ? "#0369a1" : "#be123c";
         L.circleMarker([s.lat, s.lon], {
-          radius: 5,
+          radius: 5.5,
           color,
           fillColor: color,
           fillOpacity: 0.85,
           weight: 1.5,
         })
           .bindPopup(
-            `<div style="font-family:sans-serif;min-width:190px;">
+            `<div style="font-family:sans-serif;min-width:205px;line-height:1.45;">
               <strong>${s.name}</strong><br/>
               City: ${s.city ?? "Unknown"} (${s.agency ?? "OpenAQ"})<br/>
-              Reliability: <b>${s.reliability_score ?? "—"}%</b><br/>
-              Status: <b>${s.quality_note ?? (usable ? "ok" : "excluded")}</b>
+              Latest PM2.5: <b>${s.latest_pm25 !== null && s.latest_pm25 !== undefined ? `${s.latest_pm25} µg/m³` : "—"}</b><br/>
+              Last reading: ${s.latest_reading_utc ? new Date(s.latest_reading_utc).toLocaleString("en-IN") : "—"}<br/>
+              Reliability: <b>${s.reliability_score ?? "—"}%</b> (${s.quality_note ?? (usable ? "ok" : "excluded")})
             </div>`
           )
           .addTo(group);
@@ -136,32 +173,52 @@ export function LeafletMap({
 
     if (showEvents) {
       for (const ev of events) {
-        const color = ev.category === "wildfires" ? "#fb923c" : "#eab308";
+        const color = ev.category === "wildfires" ? "#ea580c" : "#ca8a04";
         L.circleMarker([ev.lat, ev.lon], {
-          radius: 8,
+          radius: 9,
           color,
           fillColor: color,
-          fillOpacity: 0.7,
+          fillOpacity: 0.72,
           weight: 2,
           dashArray: "3 3",
         })
           .bindPopup(
-            `<div style="font-family:sans-serif;min-width:200px;">
+            `<div style="font-family:sans-serif;min-width:205px;line-height:1.45;">
               <strong>${ev.title}</strong><br/>
               Type: ${ev.category}<br/>
               Nearest City: ${ev.nearest_city} (${ev.distance_km} km)<br/>
-              Next-day PM2.5 delta: ${ev.next_day_pm25_delta ?? "—"} µg/m³
+              Next-day PM2.5 change: ${ev.next_day_pm25_delta ?? "—"} µg/m³
             </div>`
           )
           .addTo(group);
       }
     }
-  }, [cities, stations, events, showCities, showStations, showEvents]);
+
+    if (showPlaces) {
+      for (const p of places) {
+        L.circleMarker([p.lat, p.lon], {
+          radius: 6,
+          color: "#4f46e5",
+          fillColor: "#818cf8",
+          fillOpacity: 0.9,
+          weight: 2,
+        })
+          .bindPopup(
+            `<div style="font-family:sans-serif;min-width:190px;line-height:1.45;">
+              <strong>${p.name}</strong><br/>
+              Category: ${p.category} (${p.city})<br/>
+              ${p.notes || ""}
+            </div>`
+          )
+          .addTo(group);
+      }
+    }
+  }, [cities, stations, events, places, cityMode, showCities, showStations, showEvents, showPlaces]);
 
   return (
     <div
       ref={containerRef}
-      className="h-[540px] w-full rounded-xl border border-[#1e2d44]"
+      className="h-[560px] w-full rounded-2xl border border-slate-200 shadow-xs"
     />
   );
 }

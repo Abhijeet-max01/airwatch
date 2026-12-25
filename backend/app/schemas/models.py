@@ -15,6 +15,7 @@ class NL2SQLRequest(BaseModel):
 
 class BriefingRequest(BaseModel):
     city: str | None = Field(default=None, max_length=64)
+    period: str = Field(default="daily", pattern="^(daily|weekly)$")
 
 
 class PipelineTriggerRequest(BaseModel):

@@ -158,10 +158,10 @@ def update_city_regimes_and_alerts() -> dict[str, int]:
                 df.groupby("cluster_id")["avg_pm25"].mean().sort_values(ascending=False).index.tolist()
             )
             labels_palette = [
-                "Severe Basin Accumulation",
-                "Elevated Urban Mix",
-                "Moderate Transitional",
-                "Ventilated / Low Burden",
+                "Poor Dispersion & High Burden",
+                "High Urban Emissions Mix",
+                "Wind-Driven Variable Conditions",
+                "Relatively Clean & Ventilated",
             ]
             label_map = {
                 cid: labels_palette[min(rank, len(labels_palette) - 1)]

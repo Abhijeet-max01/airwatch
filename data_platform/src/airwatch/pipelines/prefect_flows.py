@@ -144,7 +144,11 @@ def daily_pipeline_flow() -> dict[str, Any]:
     """Daily orchestration: station discovery, EONET events, dbt build, ML retraining, AI briefing."""
     task_init_db()
     st_res = task_sync_stations()
-    ev_count = task_ingest_events()
+    try:
+        ev_count = task_ingest_events()
+    except Exception as exc:
+        logger.warning("NASA EONET unavailable today, continuing daily pipeline: %s", exc)
+        ev_count = 0
     w_res = task_ingest_weather()
     dbt_rc = task_run_dbt("build")
     train_res = task_ml_train()

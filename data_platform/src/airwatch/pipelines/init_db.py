@@ -79,19 +79,32 @@ DDL_STATEMENTS = [
         city                    TEXT NOT NULL REFERENCES bronze.raw_cities(city),
         ts_utc                  TIMESTAMPTZ NOT NULL,
         source                  TEXT NOT NULL DEFAULT 'open_meteo',
+        is_forecast             BOOLEAN NOT NULL DEFAULT FALSE,
         temperature_c           DOUBLE PRECISION,
+        apparent_temperature_c  DOUBLE PRECISION,
         humidity_pct            DOUBLE PRECISION,
+        precipitation_prob_pct  DOUBLE PRECISION,
         wind_speed_ms           DOUBLE PRECISION,
         wind_direction_deg      DOUBLE PRECISION,
         pressure_msl_hpa        DOUBLE PRECISION,
         precipitation_mm        DOUBLE PRECISION,
+        cloud_cover_pct         DOUBLE PRECISION,
+        visibility_m            DOUBLE PRECISION,
         boundary_layer_height_m DOUBLE PRECISION,
+        uv_index                DOUBLE PRECISION,
         weather_code            INTEGER,
         ingested_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (city, ts_utc, source)
     );
     """,
+    "ALTER TABLE bronze.raw_weather_hourly ADD COLUMN IF NOT EXISTS is_forecast BOOLEAN NOT NULL DEFAULT FALSE;",
+    "ALTER TABLE bronze.raw_weather_hourly ADD COLUMN IF NOT EXISTS apparent_temperature_c DOUBLE PRECISION;",
+    "ALTER TABLE bronze.raw_weather_hourly ADD COLUMN IF NOT EXISTS precipitation_prob_pct DOUBLE PRECISION;",
+    "ALTER TABLE bronze.raw_weather_hourly ADD COLUMN IF NOT EXISTS cloud_cover_pct DOUBLE PRECISION;",
+    "ALTER TABLE bronze.raw_weather_hourly ADD COLUMN IF NOT EXISTS visibility_m DOUBLE PRECISION;",
+    "ALTER TABLE bronze.raw_weather_hourly ADD COLUMN IF NOT EXISTS uv_index DOUBLE PRECISION;",
     "CREATE INDEX IF NOT EXISTS idx_raw_weather_ts ON bronze.raw_weather_hourly (ts_utc DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_raw_weather_forecast ON bronze.raw_weather_hourly (city, is_forecast, ts_utc DESC);",
     """
     CREATE TABLE IF NOT EXISTS bronze.raw_cams_aq_hourly (
         city                    TEXT NOT NULL REFERENCES bronze.raw_cities(city),
@@ -294,6 +307,22 @@ DDL_STATEMENTS = [
 
     # 5. Application / AI Schema Tables
     """
+    CREATE TABLE IF NOT EXISTS ml.forecast_backtests (
+        city                TEXT NOT NULL,
+        horizon_hours       INTEGER NOT NULL,
+        model_name          TEXT NOT NULL,
+        origin_ts_utc       TIMESTAMPTZ NOT NULL,
+        target_ts_utc       TIMESTAMPTZ NOT NULL,
+        actual_pm25         DOUBLE PRECISION NOT NULL,
+        predicted_pm25      DOUBLE PRECISION NOT NULL,
+        baseline_pm25       DOUBLE PRECISION NOT NULL,
+        abs_error           DOUBLE PRECISION NOT NULL,
+        created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (city, horizon_hours, model_name, target_ts_utc)
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ml_backtests_city_horizon ON ml.forecast_backtests (city, horizon_hours, target_ts_utc DESC);",
+    """
     CREATE TABLE IF NOT EXISTS app.ai_reports (
         report_id           TEXT PRIMARY KEY,
         report_type         TEXT NOT NULL,
@@ -305,6 +334,52 @@ DDL_STATEMENTS = [
         created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS app.sensitive_locations (
+        location_key        TEXT PRIMARY KEY,
+        name                TEXT NOT NULL,
+        category            TEXT NOT NULL,
+        city                TEXT NOT NULL REFERENCES bronze.raw_cities(city),
+        lat                 DOUBLE PRECISION NOT NULL,
+        lon                 DOUBLE PRECISION NOT NULL,
+        notes               TEXT,
+        created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS app.community_reports (
+        report_id           TEXT PRIMARY KEY,
+        city                TEXT NOT NULL,
+        area_name           TEXT NOT NULL,
+        category            TEXT NOT NULL,
+        description         TEXT NOT NULL,
+        lat                 DOUBLE PRECISION,
+        lon                 DOUBLE PRECISION,
+        observed_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        moderation_status   TEXT NOT NULL DEFAULT 'pending_verification',
+        reporter_hash       TEXT,
+        created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_app_community_city_ts ON app.community_reports (city, created_at DESC);",
+]
+
+SENSITIVE_LOCATIONS_SEED = [
+    ("del-aiims", "AIIMS Hospital Campus", "Hospital", "Delhi", 28.5672, 77.2100, "Major tertiary medical campus in South Delhi."),
+    ("del-lodhi", "Lodhi Gardens", "Public Park", "Delhi", 28.5931, 77.2197, "High-footfall morning exercise & walking park."),
+    ("del-dps-rk", "Delhi Public School R.K. Puram", "School", "Delhi", 28.5644, 77.1774, "School campus near South-West Ring Road corridor."),
+    ("mum-kem", "KEM Hospital Parel", "Hospital", "Mumbai", 19.0022, 72.8421, "Major public hospital in Central Mumbai."),
+    ("mum-shivaji", "Shivaji Park Dadar", "Public Park", "Mumbai", 19.0270, 72.8380, "Coastal community park & outdoor sports ground."),
+    ("blr-cubbon", "Cubbon Park", "Public Park", "Bengaluru", 12.9764, 77.5929, "Central Bengaluru green lung and morning track."),
+    ("blr-stjohns", "St. John's Medical College Hospital", "Hospital", "Bengaluru", 12.9293, 77.6213, "Hospital campus in Koramangala."),
+    ("kol-sskm", "SSKM / IPGMER Hospital", "Hospital", "Kolkata", 22.5396, 88.3426, "Major referral hospital near Maidan."),
+    ("kol-maidan", "Kolkata Maidan & Victoria Precinct", "Public Park", "Kolkata", 22.5515, 88.3465, "Central urban park and sports grounds."),
+    ("che-mmc", "Rajiv Gandhi Govt General Hospital", "Hospital", "Chennai", 13.0815, 80.2768, "Major public hospital near Chennai Central."),
+    ("che-marina", "Marina Beach Promenade", "Public Park", "Chennai", 13.0500, 80.2824, "Coastal walking corridor."),
+    ("hyd-kbr", "KBR National Park Walkway", "Public Park", "Hyderabad", 17.4207, 78.4216, "Major urban park in Jubilee Hills."),
+    ("pun-sassoon", "Sassoon General Hospital", "Hospital", "Pune", 18.5260, 73.8712, "Central Pune teaching hospital."),
+    ("lko-kgmu", "King George's Medical University", "Hospital", "Lucknow", 26.8692, 80.9163, "Major medical campus in Chowk, Lucknow."),
+    ("gur-medanta", "Medanta Hospital Sector 38", "Hospital", "Gurugram", 28.4395, 77.0405, "Major hospital near Sohna Road / NH-48."),
 ]
 
 
@@ -347,6 +422,28 @@ def seed_source_registry() -> None:
         conn.commit()
 
 
+def seed_sensitive_locations() -> None:
+    """Seed notable public institutions (schools, hospitals, parks) for exposure monitoring."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            for loc in SENSITIVE_LOCATIONS_SEED:
+                cur.execute(
+                    """
+                    INSERT INTO app.sensitive_locations
+                        (location_key, name, category, city, lat, lon, notes)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (location_key) DO UPDATE SET
+                        name = EXCLUDED.name,
+                        category = EXCLUDED.category,
+                        lat = EXCLUDED.lat,
+                        lon = EXCLUDED.lon,
+                        notes = EXCLUDED.notes
+                    """,
+                    loc,
+                )
+        conn.commit()
+
+
 def init_database() -> None:
     """Execute all Medallion DDL migrations idempotently and register data sources."""
     logger.info("Applying AirWatch PostgreSQL Medallion DDL...")
@@ -354,8 +451,22 @@ def init_database() -> None:
         with conn.cursor() as cur:
             for stmt in DDL_STATEMENTS:
                 cur.execute(stmt)
+            # Mark future rows already stored from earlier runs as forecasts
+            cur.execute(
+                """
+                UPDATE bronze.raw_weather_hourly
+                SET is_forecast = TRUE
+                WHERE is_forecast = FALSE
+                  AND ts_utc > ingested_at + INTERVAL '1 hour'
+                """
+            )
         conn.commit()
     seed_source_registry()
+    try:
+        seed_sensitive_locations()
+    except Exception:
+        # bronze.raw_cities may not be seeded on a fresh empty DB until sync-cities runs
+        pass
     logger.info("Database schemas, tables, indexes, and source registry initialized.")
 
 

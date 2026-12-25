@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from typing import Any
 
@@ -16,11 +17,16 @@ CAMS_AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 
 
+class RateLimitError(Exception):
+    """Raised when Open-Meteo returns HTTP 429 so tenacity backs off cleanly."""
+
+
 class OpenMeteoClient:
     """Client for Open-Meteo meteorological, PBLH, elevation, and CAMS air quality APIs."""
 
-    def __init__(self, timeout_seconds: float = 30.0) -> None:
+    def __init__(self, timeout_seconds: float = 30.0, pause_seconds: float = 0.35) -> None:
         self._client = httpx.Client(timeout=timeout_seconds)
+        self.pause_seconds = pause_seconds
 
     def close(self) -> None:
         self._client.close()
@@ -32,13 +38,19 @@ class OpenMeteoClient:
         self.close()
 
     @retry(
-        retry=retry_if_exception_type((httpx.RequestError, httpx.HTTPStatusError)),
-        stop=stop_after_attempt(4),
-        wait=wait_exponential(multiplier=1.5, min=2, max=20),
+        retry=retry_if_exception_type((httpx.RequestError, httpx.HTTPStatusError, RateLimitError)),
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=2, min=3, max=45),
         reraise=True,
     )
     def _get_json(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
+        time.sleep(self.pause_seconds)
         resp = self._client.get(url, params=params)
+        if resp.status_code == 429:
+            retry_after = int(float(resp.headers.get("Retry-After", "15")))
+            logger.warning("Open-Meteo rate limit (429). Sleeping %ss...", min(retry_after, 45))
+            time.sleep(min(retry_after, 45))
+            raise RateLimitError("HTTP 429 from Open-Meteo")
         resp.raise_for_status()
         return resp.json()
 
@@ -47,23 +59,28 @@ class OpenMeteoClient:
         lat: float,
         lon: float,
         past_days: int = 90,
-        forecast_days: int = 3,
+        forecast_days: int = 7,
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> list[dict[str, Any]]:
-        """Fetch hourly meteorology including boundary layer height (UTC timestamps)."""
+        """Fetch hourly meteorology, feels-like, cloud/visibility, UV, and boundary layer height."""
         params: dict[str, Any] = {
             "latitude": lat,
             "longitude": lon,
             "hourly": ",".join(
                 [
                     "temperature_2m",
+                    "apparent_temperature",
                     "relative_humidity_2m",
+                    "precipitation_probability",
+                    "precipitation",
+                    "cloud_cover",
+                    "visibility",
                     "wind_speed_10m",
                     "wind_direction_10m",
                     "pressure_msl",
-                    "precipitation",
                     "boundary_layer_height",
+                    "uv_index",
                     "weather_code",
                 ]
             ),
@@ -86,12 +103,17 @@ class OpenMeteoClient:
                 {
                     "ts_utc": f"{ts}:00+00:00" if len(ts) == 16 else ts,
                     "temperature_c": _at(hourly.get("temperature_2m"), idx),
+                    "apparent_temperature_c": _at(hourly.get("apparent_temperature"), idx),
                     "humidity_pct": _at(hourly.get("relative_humidity_2m"), idx),
+                    "precipitation_prob_pct": _at(hourly.get("precipitation_probability"), idx),
+                    "precipitation_mm": _at(hourly.get("precipitation"), idx),
+                    "cloud_cover_pct": _at(hourly.get("cloud_cover"), idx),
+                    "visibility_m": _at(hourly.get("visibility"), idx),
                     "wind_speed_ms": _at(hourly.get("wind_speed_10m"), idx),
                     "wind_direction_deg": _at(hourly.get("wind_direction_10m"), idx),
                     "pressure_msl_hpa": _at(hourly.get("pressure_msl"), idx),
-                    "precipitation_mm": _at(hourly.get("precipitation"), idx),
                     "boundary_layer_height_m": _at(hourly.get("boundary_layer_height"), idx),
+                    "uv_index": _at(hourly.get("uv_index"), idx),
                     "weather_code": _at(hourly.get("weather_code"), idx),
                 }
             )
@@ -102,7 +124,7 @@ class OpenMeteoClient:
         lat: float,
         lon: float,
         past_days: int = 90,
-        forecast_days: int = 3,
+        forecast_days: int = 5,
     ) -> list[dict[str, Any]]:
         """Fetch hourly Copernicus CAMS air quality & dust concentration (UTC)."""
         params = {

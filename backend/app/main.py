@@ -13,7 +13,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.routers import ai, cities, ml, overview, pipeline
+from app.routers import (
+    ai,
+    cities,
+    community,
+    compare,
+    events,
+    investigate,
+    ml,
+    overview,
+    pipeline,
+    planner,
+    weather,
+)
 from app.routers import map as map_router
 
 logger = setup_logging("airwatch.api")
@@ -52,6 +64,12 @@ app.add_middleware(
 
 app.include_router(overview.router)
 app.include_router(cities.router)
+app.include_router(weather.router)
+app.include_router(investigate.router)
+app.include_router(events.router)
+app.include_router(planner.router)
+app.include_router(compare.router)
+app.include_router(community.router)
 app.include_router(map_router.router)
 app.include_router(ml.router)
 app.include_router(pipeline.router)

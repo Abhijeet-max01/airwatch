@@ -36,11 +36,17 @@ class WeatherHourlyContract(BaseModel):
     city: str = Field(min_length=2)
     ts_utc: datetime
     source: str = Field(default="open_meteo")
+    is_forecast: bool = Field(default=False)
     temperature_c: float | None = Field(default=None, ge=-60.0, le=65.0)
+    apparent_temperature_c: float | None = Field(default=None, ge=-70.0, le=75.0)
     humidity_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    precipitation_prob_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     wind_speed_ms: float | None = Field(default=None, ge=0.0, le=150.0)
     wind_direction_deg: float | None = Field(default=None, ge=0.0, le=360.0)
     pressure_msl_hpa: float | None = Field(default=None, ge=850.0, le=1090.0)
     precipitation_mm: float | None = Field(default=None, ge=0.0, le=1000.0)
+    cloud_cover_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    visibility_m: float | None = Field(default=None, ge=0.0, le=200_000.0)
     boundary_layer_height_m: float | None = Field(default=None, ge=0.0, le=10_000.0)
+    uv_index: float | None = Field(default=None, ge=0.0, le=25.0)
     weather_code: int | None = None

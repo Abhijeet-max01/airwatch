@@ -1,4 +1,4 @@
-"""Walk-forward PM2.5/AQI forecasting pipeline with baseline benchmarks & uncertainty."""
+"""Walk-forward PM2.5/AQI forecasting pipeline (1h, 6h, 24h, 48h, 72h) with backtests & uncertainty."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _candidate_models() -> dict[str, Any]:
             [
                 ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
                 ("scaler", StandardScaler()),
-                ("model", Ridge(alpha=5.0)),
+                ("model", Ridge(alpha=10.0)),
             ]
         ),
         "hist_gradient_boosting": Pipeline(
@@ -41,9 +41,11 @@ def _candidate_models() -> dict[str, Any]:
                 (
                     "model",
                     HistGradientBoostingRegressor(
-                        max_depth=5,
+                        max_depth=6,
+                        min_samples_leaf=30,
+                        l2_regularization=1.0,
                         learning_rate=0.05,
-                        max_iter=200,
+                        max_iter=240,
                         random_state=42,
                     ),
                 ),
@@ -57,7 +59,7 @@ def _candidate_models() -> dict[str, Any]:
                     ExtraTreesRegressor(
                         n_estimators=120,
                         max_depth=12,
-                        min_samples_leaf=5,
+                        min_samples_leaf=10,
                         n_jobs=-1,
                         random_state=42,
                     ),
@@ -90,11 +92,10 @@ def _extract_feature_importances(
     else:
         return {}
     total = float(raw.sum()) or 1.0
-    pairs = {
+    return {
         name: round(float(val / total), 4)
         for name, val in sorted(zip(feature_names, raw), key=lambda x: x[1], reverse=True)[:10]
     }
-    return pairs
 
 
 def evaluate_models_chronological(
@@ -112,11 +113,14 @@ def evaluate_models_chronological(
     for name, template in _candidate_models().items():
         rmses, maes, r2s, base_rmses, base_maes = [], [], [], [], []
         last_train_idx, last_val_idx = None, None
+        last_val_preds = None
+
         for train_idx, val_idx in tscv.split(X):
             last_train_idx, last_val_idx = train_idx, val_idx
             pipe = template
             pipe.fit(X.iloc[train_idx], y[train_idx])
             preds = np.clip(pipe.predict(X.iloc[val_idx]), 0.0, 1000.0)
+            last_val_preds = preds
             y_val = y[val_idx]
             b_val = baseline_pred_all[val_idx]
 
@@ -126,7 +130,20 @@ def evaluate_models_chronological(
             base_rmses.append(root_mean_squared_error(y_val, b_val))
             base_maes.append(mean_absolute_error(y_val, b_val))
 
-        # Fit final model on full dataset for deployment artifact
+        backtest_df = pd.DataFrame()
+        if last_val_idx is not None and last_val_preds is not None:
+            sub = feat_df.iloc[last_val_idx]
+            backtest_df = pd.DataFrame(
+                {
+                    "city": sub["city"].values,
+                    "origin_ts_utc": sub["origin_ts_utc"].values,
+                    "target_ts_utc": sub["target_ts_utc"].values,
+                    "actual_pm25": np.round(y[last_val_idx], 1),
+                    "predicted_pm25": np.round(last_val_preds, 1),
+                    "baseline_pm25": np.round(baseline_pred_all[last_val_idx], 1),
+                }
+            )
+
         final_pipe = template
         final_pipe.fit(X, y)
         results.append(
@@ -143,6 +160,7 @@ def evaluate_models_chronological(
                 "feature_importances": _extract_feature_importances(
                     final_pipe, FEATURE_COLUMNS, X, y
                 ),
+                "backtest_df": backtest_df,
             }
         )
 
@@ -154,8 +172,9 @@ def _load_gold_hourly_dataframe() -> pd.DataFrame:
     rows = fetch_all(
         """
         SELECT city, ts_utc, pm25, pm10, no2, o3,
-               temperature_c, humidity_pct, wind_speed_ms,
-               pressure_msl_hpa, boundary_layer_height_m, precipitation_mm,
+               temperature_c, apparent_temperature_c, humidity_pct,
+               wind_speed_ms, wind_direction_deg, pressure_msl_hpa,
+               boundary_layer_height_m, precipitation_mm, cloud_cover_pct,
                cams_pm25, cams_dust
         FROM gold.mart_city_hourly
         WHERE pm25 IS NOT NULL
@@ -166,7 +185,7 @@ def _load_gold_hourly_dataframe() -> pd.DataFrame:
 
 
 def train_and_evaluate_forecasters() -> dict[str, Any]:
-    """Train & benchmark 24h and 48h PM2.5 forecasting models and persist champions."""
+    """Train & benchmark 1h, 6h, 24h, 48h, 72h PM2.5 forecasting models and save backtests."""
     ml_cfg = get_pipeline_config()["ml"]
     horizons = [int(h) for h in ml_cfg["forecast_horizons_hours"]]
     n_splits = int(ml_cfg["validation_folds"])
@@ -208,6 +227,34 @@ def train_and_evaluate_forecasters() -> dict[str, Any]:
                 artifact_path,
             )
 
+            bt_df: pd.DataFrame = champion.get("backtest_df", pd.DataFrame())
+            bt_rows: list[tuple[Any, ...]] = []
+            if not bt_df.empty:
+                # Keep trailing 72 hours per city for fast Actual vs Predicted visualization
+                bt_recent = (
+                    bt_df.sort_values("target_ts_utc")
+                    .groupby("city", group_keys=False)
+                    .tail(72)
+                )
+                for r in bt_recent.itertuples():
+                    bt_rows.append(
+                        (
+                            str(r.city),
+                            horizon,
+                            champion["model_name"],
+                            pd.Timestamp(r.origin_ts_utc).tz_localize("UTC").to_pydatetime()
+                            if pd.Timestamp(r.origin_ts_utc).tzinfo is None
+                            else pd.Timestamp(r.origin_ts_utc).to_pydatetime(),
+                            pd.Timestamp(r.target_ts_utc).tz_localize("UTC").to_pydatetime()
+                            if pd.Timestamp(r.target_ts_utc).tzinfo is None
+                            else pd.Timestamp(r.target_ts_utc).to_pydatetime(),
+                            float(r.actual_pm25),
+                            float(r.predicted_pm25),
+                            float(r.baseline_pm25),
+                            round(abs(float(r.actual_pm25) - float(r.predicted_pm25)), 2),
+                        )
+                    )
+
             with get_conn() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -243,6 +290,25 @@ def train_and_evaluate_forecasters() -> dict[str, Any]:
                                 str(artifact_path) if is_champ else None,
                             ),
                         )
+                    if bt_rows:
+                        cur.execute(
+                            "DELETE FROM ml.forecast_backtests WHERE horizon_hours = %s",
+                            (horizon,),
+                        )
+                        cur.executemany(
+                            """
+                            INSERT INTO ml.forecast_backtests (
+                                city, horizon_hours, model_name, origin_ts_utc, target_ts_utc,
+                                actual_pm25, predicted_pm25, baseline_pm25, abs_error
+                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (city, horizon_hours, model_name, target_ts_utc) DO UPDATE SET
+                                actual_pm25 = EXCLUDED.actual_pm25,
+                                predicted_pm25 = EXCLUDED.predicted_pm25,
+                                baseline_pm25 = EXCLUDED.baseline_pm25,
+                                abs_error = EXCLUDED.abs_error
+                            """,
+                            bt_rows,
+                        )
                 conn.commit()
 
             summary[f"{horizon}h"] = {
@@ -265,7 +331,7 @@ def train_and_evaluate_forecasters() -> dict[str, Any]:
 
 
 def generate_forecasts() -> dict[str, Any]:
-    """Generate 24h & 48h city PM2.5/AQI forecasts with confidence bands into `ml.forecasts`."""
+    """Generate multi-horizon city PM2.5/estimated-AQI forecasts with confidence bands."""
     ml_cfg = get_pipeline_config()["ml"]
     horizons = [int(h) for h in ml_cfg["forecast_horizons_hours"]]
     naaqs = float(ml_cfg["naaqs_pm25_24h_threshold"])
@@ -288,7 +354,15 @@ def generate_forecasts() -> dict[str, Any]:
             artifact_path = ARTIFACTS_DIR / f"forecaster_{horizon}h.joblib"
             bundle: dict[str, Any] | None = None
             if artifact_path.exists():
-                bundle = joblib.load(artifact_path)
+                loaded = joblib.load(artifact_path)
+                # Ensure schema matches current FEATURE_COLUMNS
+                if loaded.get("feature_columns") == FEATURE_COLUMNS:
+                    bundle = loaded
+                else:
+                    logger.info("Stale feature schema on %dh bundle — retraining.", horizon)
+                    train_and_evaluate_forecasters()
+                    if artifact_path.exists():
+                        bundle = joblib.load(artifact_path)
 
             city_map = bundle["city_mapping"] if bundle else None
             feat_df, _ = build_hourly_feature_frame(
@@ -300,7 +374,6 @@ def generate_forecasts() -> dict[str, Any]:
             if feat_df.empty:
                 continue
 
-            # Latest origin timestamp per city
             latest_df = feat_df.sort_values("origin_ts_utc").groupby("city").tail(1).copy()
 
             if bundle is not None:
@@ -311,13 +384,12 @@ def generate_forecasts() -> dict[str, Any]:
                     900.0,
                 )
                 val_rmse = float(bundle.get("val_rmse") or 18.0)
-                model_name = str(bundle.get("model_name") or "lightgbm")
+                model_name = str(bundle.get("model_name") or "ridge_regression")
                 drivers = [
                     {"feature": k, "importance": v}
                     for k, v in list((bundle.get("feature_importances") or {}).items())[:5]
                 ]
             else:
-                # Honest persistence fallback when model has not yet been trained
                 preds = latest_df["pm25_lag_0h"].astype(float).values
                 val_rmse = 20.0
                 model_name = "persistence_fallback"
@@ -330,7 +402,6 @@ def generate_forecasts() -> dict[str, Any]:
                 low_val = round(max(0.0, pred_val - margin), 1)
                 high_val = round(pred_val + margin, 1)
                 aqi_val, aqi_cat = pm25_to_naqi(pred_val)
-                # Spike probability heuristic scaled by distance to NAAQS threshold & RMSE
                 z_naaqs = (pred_val - naaqs) / max(val_rmse, 5.0)
                 spike_prob = round(float(1.0 / (1.0 + np.exp(-1.5 * z_naaqs))), 3)
                 risk_level = (

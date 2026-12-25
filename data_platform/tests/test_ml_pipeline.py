@@ -95,6 +95,8 @@ def test_feature_builder_has_no_future_leakage_and_evaluates_chronologically():
     assert len(models) == 3
     assert all(m["rmse"] >= 0 for m in models)
     assert "baseline_rmse" in models[0]
+    assert "backtest_df" in models[0]
+    assert not models[0]["backtest_df"].empty
 
 
 def test_cpcb_naqi_conversion():

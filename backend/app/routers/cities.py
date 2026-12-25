@@ -53,9 +53,10 @@ def get_city_detail(
     daily = fetch_all(
         """
         SELECT reading_date, avg_pm25, peak_pm25, avg_pm10, avg_no2, avg_o3,
-               avg_temp_c, avg_humidity_pct, avg_wind_speed_ms, avg_pblh_m,
-               total_precip_mm, avg_cams_pm25, avg_cams_dust, solar_radiation_kwh_m2,
-               hours_reporting, is_complete_day, aqi_value, aqi_category,
+               avg_temp_c, avg_feels_like_c, avg_humidity_pct, avg_wind_speed_ms, avg_pblh_m,
+               total_precip_mm, avg_cloud_cover_pct, avg_visibility_m, max_uv_index,
+               avg_cams_pm25, avg_cams_dust, solar_radiation_kwh_m2,
+               hours_reporting, is_complete_day, aqi_value, aqi_category, is_official_naqi,
                above_naaqs, above_who
         FROM gold.mart_city_daily
         WHERE city = %s
@@ -67,9 +68,10 @@ def get_city_detail(
 
     recent_hourly = fetch_all(
         """
-        SELECT ts_ist, pm25, pm10, no2, o3, aqi_value, aqi_category,
-               temperature_c, humidity_pct, wind_speed_ms, boundary_layer_height_m,
-               cams_pm25
+        SELECT ts_ist, pm25, pm10, no2, o3, aqi_value, aqi_category, is_official_naqi, aqi_basis,
+               temperature_c, apparent_temperature_c, humidity_pct, wind_speed_ms,
+               wind_direction_deg, precipitation_mm, cloud_cover_pct, visibility_m,
+               boundary_layer_height_m, ventilation_index, uv_index, cams_pm25
         FROM gold.mart_city_hourly
         WHERE city = %s
         ORDER BY ts_utc DESC

@@ -1,18 +1,18 @@
-"""Machine Learning forecasts, model benchmarks, pollution regimes, and anomaly endpoints."""
+"""Machine Learning forecasts, model benchmarks, backtests, drift monitoring, and anomalies."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from airwatch.db import fetch_all
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 router = APIRouter(prefix="/api/v1/ml", tags=["machine-learning"])
 
 
 @router.get("/overview")
-def get_ml_overview() -> dict[str, Any]:
-    """Return latest 24h/48h forecasts, model evaluation runs, city regimes, and anomalies."""
+def get_ml_overview(city: str | None = Query(default=None)) -> dict[str, Any]:
+    """Return multi-horizon forecasts, benchmarks, actual-vs-predicted backtests, regimes, and anomalies."""
     forecasts = fetch_all(
         """
         SELECT DISTINCT ON (city, horizon_hours)
@@ -33,7 +33,7 @@ def get_ml_overview() -> dict[str, Any]:
                is_champion, feature_importances, created_at
         FROM ml.model_runs
         ORDER BY created_at DESC
-        LIMIT 25
+        LIMIT 30
         """
     )
 
@@ -59,9 +59,47 @@ def get_ml_overview() -> dict[str, Any]:
         """
     )
 
+    if city:
+        backtests = fetch_all(
+            """
+            SELECT city, horizon_hours, model_name, target_ts_utc,
+                   actual_pm25, predicted_pm25, baseline_pm25, abs_error
+            FROM ml.forecast_backtests
+            WHERE LOWER(city) = LOWER(%s) AND horizon_hours = 24
+            ORDER BY target_ts_utc ASC
+            LIMIT 72
+            """,
+            (city,),
+        )
+    else:
+        backtests = fetch_all(
+            """
+            SELECT city, horizon_hours, model_name, target_ts_utc,
+                   actual_pm25, predicted_pm25, baseline_pm25, abs_error
+            FROM ml.forecast_backtests
+            WHERE city = 'Delhi' AND horizon_hours = 24
+            ORDER BY target_ts_utc ASC
+            LIMIT 72
+            """
+        )
+
+    monitoring = fetch_all(
+        """
+        SELECT horizon_hours, model_name,
+               COUNT(*) AS evaluated_points,
+               ROUND(AVG(abs_error)::numeric, 2) AS realized_mae,
+               ROUND(AVG(ABS(actual_pm25 - baseline_pm25))::numeric, 2) AS baseline_mae
+        FROM ml.forecast_backtests
+        GROUP BY horizon_hours, model_name
+        ORDER BY horizon_hours ASC
+        """
+    )
+
     return {
         "forecasts": forecasts,
         "model_runs": model_runs,
         "regimes": regimes,
         "anomalies": anomalies,
+        "backtests": backtests,
+        "monitoring": monitoring,
     }
